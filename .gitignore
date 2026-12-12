@@ -1,0 +1,7 @@
+bin/
+obj/
+dist/
+dist-selfcontained/
+*.bak*
+_test/
+settings.ini

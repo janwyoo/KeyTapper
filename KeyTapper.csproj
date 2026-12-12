@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>KeyTapper</AssemblyName>
+    <RootNamespace>KeyTapper</RootNamespace>
+    <Version>1.0.0</Version>
+    <Company>KeyTapper</Company>
+    <Product>秒按 KeyTapper</Product>
+    <FileDescription>极简键盘连按工具：设定秒数，自动重复按一个键</FileDescription>
+    <DebugType>none</DebugType>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <SatelliteResourceLanguages>zh-Hans</SatelliteResourceLanguages>
+  </PropertyGroup>
+
+</Project>
