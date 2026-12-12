@@ -25,6 +25,15 @@ internal sealed class MainForm : Form
     private readonly FieldCard _keyCard;
     private readonly Label _status;
     private readonly Label _hint;
+    private readonly SwitchBox _bgSwitch;
+    private readonly Label _target;
+    private const string HintForeground = "Home 任意窗口启停 · 启动后切到目标窗口 · 关闭即退出";
+    private const string HintBackground = "后台模式：在目标窗口按 Home 锁定 · 部分游戏收不到，请用前台模式";
+    private bool _background;
+    private IntPtr _targetWnd;
+    private IntPtr _targetChild;
+    private IntPtr _heldTarget;
+    private IntPtr _heldChild;
 
     private int _vk = (int)Keys.A;
     private string _keyName = "A";
@@ -49,6 +58,19 @@ internal sealed class MainForm : Form
         FormBorderStyle = FormBorderStyle.FixedSingle;
         MaximizeBox = false;
         StartPosition = FormStartPosition.CenterScreen;
+        try
+        {
+            // 窗口标题栏和任务栏使用 exe 自带的图标
+            var exePath = Environment.ProcessPath;
+            if (!string.IsNullOrEmpty(exePath))
+            {
+                Icon = Icon.ExtractAssociatedIcon(exePath);
+            }
+        }
+        catch
+        {
+            // 取不到就用默认图标
+        }
         BackColor = Theme.BgTop;
         DoubleBuffered = true;
         KeyPreview = true;
@@ -130,21 +152,42 @@ internal sealed class MainForm : Form
             Size = new Size(158, 48),
             Font = new Font(Font.FontFamily, 10.5F, FontStyle.Bold),
         };
-        _toggle.Click += (_, _) => ToggleRunning();
+        _toggle.Click += (_, _) => ToggleRunning(IntPtr.Zero, IntPtr.Zero);
 
         _status = new Label
         {
             Text = "● 已停止",
             AutoSize = true,
-            Location = new Point(188, 92),
+            Location = new Point(188, 82),
             ForeColor = Theme.Muted,
             BackColor = Color.Transparent,
             Font = new Font(Font.FontFamily, 10F),
         };
 
+        _bgSwitch = new SwitchBox
+        {
+            Text = "后台模式",
+            Location = new Point(188, 108),
+            Size = new Size(92, 20),
+            Font = new Font(Font.FontFamily, 9F),
+        };
+        _bgSwitch.CheckedChanged += (_, _) => OnBackgroundChanged();
+
+        _target = new Label
+        {
+            Text = "",
+            AutoSize = false,
+            AutoEllipsis = true,
+            Location = new Point(284, 109),
+            Size = new Size(176, 18),
+            ForeColor = Theme.Accent,
+            BackColor = Color.Transparent,
+            Font = new Font(Font.FontFamily, 8.5F),
+        };
+
         _hint = new Label
         {
-            Text = "Home 任意窗口启停 · 启动后切到目标窗口 · 关闭即退出",
+            Text = HintForeground,
             AutoSize = true,
             Location = new Point(20, 130),
             ForeColor = Color.FromArgb(140, 148, 160),
@@ -152,10 +195,12 @@ internal sealed class MainForm : Form
             Font = new Font(Font.FontFamily, 8F),
         };
 
-        Controls.AddRange(new Control[] { _keyCard, intervalCard, holdCard, _toggle, _status, _hint });
+        Controls.AddRange(new Control[] { _keyCard, intervalCard, holdCard, _toggle, _status, _bgSwitch, _target, _hint });
 
         LoadSettings();
         _keyBox.Text = _keyName;
+        _bgSwitch.Checked = _background;
+        _hint.Text = _background ? HintBackground : HintForeground;
     }
 
     // 数字框比容器宽一截，容器把系统自带的上下箭头裁掉；步进用卡片右侧自绘的 − / +。
@@ -261,9 +306,12 @@ internal sealed class MainForm : Form
 
             if (!injected && !_capturing && data.VirtualKey == (uint)Keys.Home)
             {
+                // 在钩子里立刻取前台窗口：按 Home 时它就是游戏窗口。
+                var fg = NativeInput.ForegroundWindow();
+                var focus = fg != IntPtr.Zero ? NativeInput.FocusChildOf(fg) : IntPtr.Zero;
                 try
                 {
-                    BeginInvoke(new Action(ToggleRunning));
+                    BeginInvoke(new Action(() => ToggleRunning(fg, focus)));
                 }
                 catch (InvalidOperationException)
                 {
@@ -354,7 +402,21 @@ internal sealed class MainForm : Form
         SetStatus("已停止", Color.DimGray);
     }
 
-    private void ToggleRunning()
+    private void OnBackgroundChanged()
+    {
+        _background = _bgSwitch.Checked;
+        if (_running)
+        {
+            StopRunning();
+        }
+
+        _hint.Text = _background ? HintBackground : HintForeground;
+        _target.Text = "";
+        SaveSettings();
+    }
+
+    /// <param name="fg">按下 Home 时的前台窗口；用按钮启停时为 Zero。</param>
+    private void ToggleRunning(IntPtr fg, IntPtr focus)
     {
         if (_running)
         {
@@ -362,15 +424,38 @@ internal sealed class MainForm : Form
         }
         else
         {
-            StartRunning();
+            StartRunning(fg, focus);
         }
     }
 
-    private void StartRunning()
+    private void StartRunning(IntPtr fg, IntPtr focus)
     {
         if (_running)
         {
             return;
+        }
+
+        IntPtr target = IntPtr.Zero;
+        if (_background)
+        {
+            // 后台模式必须有明确的目标窗口：只有在目标窗口里按 Home 才知道是哪个。
+            if (fg == IntPtr.Zero || NativeInput.OwnerProcessId(fg) == (uint)Environment.ProcessId)
+            {
+                SetStatus("请切到目标窗口后按 Home 启动", Color.Firebrick);
+                return;
+            }
+
+            if (NativeInput.IsShellWindow(fg))
+            {
+                SetStatus("桌面/任务栏不能作为目标", Color.Firebrick);
+                return;
+            }
+
+            target = fg;
+            _targetWnd = fg;
+            _targetChild = focus;
+            var title = NativeInput.WindowTitle(fg);
+            _target.Text = "→ " + (title.Length == 0 ? NativeInput.WindowClass(fg) : title);
         }
 
         if (_capturing)
@@ -393,7 +478,9 @@ internal sealed class MainForm : Form
         ActiveControl = null; // 让回车/空格不会误触按钮
 
         _cts = new CancellationTokenSource();
-        _ = Task.Run(() => LoopAsync(_cts.Token));
+        var child = _targetChild;
+        var token = _cts.Token;
+        _ = Task.Run(() => LoopAsync(token, target, child));
         SaveSettings();
     }
 
@@ -409,13 +496,15 @@ internal sealed class MainForm : Form
         _cts = null;
         NativeInput.timeEndPeriod(1);
 
+        _target.Text = "";
         _toggle.Text = "开始 (Home)";
         _toggle.Running = false;
         SetStatus(_count > 0 ? $"已停止 · 本次共按 {_count} 次" : "已停止", Color.DimGray);
     }
 
-    private async Task LoopAsync(CancellationToken token)
+    private async Task LoopAsync(CancellationToken token, IntPtr target, IntPtr child)
     {
+        var background = target != IntPtr.Zero;
         var clock = Stopwatch.StartNew();
         double nextAt = 0;
 
@@ -433,11 +522,30 @@ internal sealed class MainForm : Form
                     holdMs = _holdMs;
                 }
 
+                if (background && !NativeInput.WindowExists(target))
+                {
+                    OnTargetClosed();
+                    return;
+                }
+
                 // 按下 → 按住一段时间 → 抬起。游戏通常按帧轮询按键，按得太快会漏掉。
                 _heldVk = vk;
-                NativeInput.Down(vk);
-                await Task.Delay(holdMs).ConfigureAwait(false); // 不带取消令牌，保证一定会抬起
-                NativeInput.Up(vk);
+                if (background)
+                {
+                    _heldChild = child;
+                    _heldTarget = target;
+                    NativeInput.PostDown(target, child, vk);
+                    await Task.Delay(holdMs).ConfigureAwait(false);
+                    NativeInput.PostUp(target, child, vk);
+                    _heldTarget = IntPtr.Zero;
+                }
+                else
+                {
+                    NativeInput.Down(vk);
+                    await Task.Delay(holdMs).ConfigureAwait(false); // 不带取消令牌，保证一定会抬起
+                    NativeInput.Up(vk);
+                }
+
                 _heldVk = 0;
                 var count = Interlocked.Increment(ref _count);
                 ShowCount(count);
@@ -458,12 +566,43 @@ internal sealed class MainForm : Form
         }
     }
 
+    private void OnTargetClosed()
+    {
+        try
+        {
+            BeginInvoke(new Action(() =>
+            {
+                if (!_running)
+                {
+                    return;
+                }
+
+                StopRunning();
+                SetStatus("目标窗口已关闭，已停止", Color.Firebrick);
+            }));
+        }
+        catch (InvalidOperationException)
+        {
+            // 窗口正在关闭时忽略
+        }
+    }
+
     private void ReleaseHeldKey()
     {
         var vk = _heldVk;
         if (vk != 0)
         {
-            NativeInput.Up(vk);
+            var t = _heldTarget;
+            if (t != IntPtr.Zero)
+            {
+                NativeInput.PostUp(t, _heldChild, vk);
+                _heldTarget = IntPtr.Zero;
+            }
+            else
+            {
+                NativeInput.Up(vk);
+            }
+
             _heldVk = 0;
         }
     }
@@ -599,6 +738,10 @@ internal sealed class MainForm : Form
 
                         break;
 
+                    case "background":
+                        _background = value == "1";
+                        break;
+
                     case "hold":
                         if (int.TryParse(value, out var holdMs) && holdMs >= 10 && holdMs <= 5000)
                         {
@@ -659,6 +802,7 @@ internal sealed class MainForm : Form
             "vk=" + _vk.ToString(CultureInfo.InvariantCulture),
             "interval=" + ((double)_interval.Value).ToString("0.###", CultureInfo.InvariantCulture),
             "hold=" + ((int)_hold.Value).ToString(CultureInfo.InvariantCulture),
+            "background=" + (_background ? "1" : "0"),
         });
     }
 }

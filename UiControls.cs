@@ -310,3 +310,93 @@ internal sealed class RoundButton : Button
         Math.Clamp(c.G + d, 0, 255),
         Math.Clamp(c.B + d, 0, 255));
 }
+
+/// <summary>小开关：左边胶囊滑块，右边文字；点击切换。</summary>
+internal sealed class SwitchBox : Control
+{
+    private bool _checked;
+    private bool _hover;
+
+    public event EventHandler? CheckedChanged;
+
+    public bool Checked
+    {
+        get => _checked;
+        set
+        {
+            if (_checked == value)
+            {
+                return;
+            }
+
+            _checked = value;
+            Invalidate();
+            CheckedChanged?.Invoke(this, EventArgs.Empty);
+        }
+    }
+
+    public SwitchBox()
+    {
+        SetStyle(
+            ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer
+            | ControlStyles.ResizeRedraw | ControlStyles.SupportsTransparentBackColor | ControlStyles.Selectable,
+            true);
+        TabStop = false;
+        Cursor = Cursors.Hand;
+    }
+
+    protected override void OnMouseEnter(EventArgs e)
+    {
+        _hover = true;
+        Invalidate();
+        base.OnMouseEnter(e);
+    }
+
+    protected override void OnMouseLeave(EventArgs e)
+    {
+        _hover = false;
+        Invalidate();
+        base.OnMouseLeave(e);
+    }
+
+    protected override void OnClick(EventArgs e)
+    {
+        Checked = !Checked;
+        base.OnClick(e);
+    }
+
+    protected override void OnPaint(PaintEventArgs pe)
+    {
+        var g = pe.Graphics;
+        var p = Parent;
+        if (p != null && p.ClientRectangle.Width > 0 && p.ClientRectangle.Height > 0)
+        {
+            using var b = new LinearGradientBrush(new Rectangle(-Left, -Top, p.ClientRectangle.Width, p.ClientRectangle.Height), Theme.BgTop, Theme.BgBottom, LinearGradientMode.Vertical);
+            g.FillRectangle(b, ClientRectangle);
+        }
+
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        var k = DeviceDpi / 96f;
+        var w = 30 * k;
+        var h = 16 * k;
+        var y = (Height - h) / 2f;
+        var track = new RectangleF(1, y, w, h);
+        using (var path = Theme.RoundRect(track, h / 2))
+        using (var fill = new SolidBrush(_checked ? Theme.Accent : Color.FromArgb(_hover ? 190 : 203, 209, 218)))
+        {
+            g.FillPath(fill, path);
+        }
+
+        var d = h - 4 * k;
+        var x = _checked ? track.Right - d - 2 * k : track.X + 2 * k;
+        using (var knob = new SolidBrush(Color.White))
+        {
+            g.FillEllipse(knob, x, y + 2 * k, d, d);
+        }
+
+        TextRenderer.DrawText(
+            g, Text, Font, new Point((int)(w + 8 * k), (int)((Height - Font.GetHeight(g)) / 2f)),
+            _checked ? Theme.Text : Theme.Muted,
+            TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine);
+    }
+}
